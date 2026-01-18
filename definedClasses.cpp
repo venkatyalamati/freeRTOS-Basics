@@ -9,14 +9,20 @@
       currentState = HIGH;
       stableState = HIGH;
 
+      firstScanDone = false;
+
       lastChangeMillis = 0;
       currentScanMillis = 0;
-      debounceTimeMilSec = 50;
+      debounceTimeMilSec = 40;
   }
 
   bool Button::scanButton() {
     bool retVal = false;
       currentScanMillis = millis();
+      if(!firstScanDone){
+        lastChangeMillis = currentScanMillis;
+        firstScanDone = true;
+      }
       currentState = digitalRead(pin);
 
       if (currentState != lastState) {

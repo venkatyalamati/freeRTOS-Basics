@@ -9,10 +9,17 @@ QueueHandle_t buttonQueue = NULL;
 Example of task handle usage:
 TaskHandle_t buttonTaskHandle; // Global declaration
 xTaskCreate(ButtonTask, "ButtonTask", 2000, NULL, 2, &buttonTaskHandle); // inside setup
-vTaskSuspend(buttonTaskHandle);
-vTaskResume(buttonTaskHandle);
+vTaskSuspend(buttonTaskHandle); vTaskResume(buttonTaskHandle);
+-> we can keep these two functions in Setup(after creation of tasks) (or) in Another Task, but not in ISR
 */
-TaskHandle_t consumerTaskHandle = NULL;
+
+TaskHandle_t ButtonScanTask_Handle = NULL;
+TaskHandle_t ButtPressActionTask_OnQueue_Handle = NULL;
+TaskHandle_t ButtPressActionTask_OnSemaphore1_Handle = NULL;
+TaskHandle_t ButtPressActionTask_OnSemaphore2_Handle = NULL;
+TaskHandle_t ActionTask_OnEventGroup_Handle = NULL;
+TaskHandle_t consumerTask_Handle = NULL;
+TaskHandle_t producerTask_Handle = NULL;
 
 //SemaphoreHandle_t countingSem = xSemaphoreCreateCounting(100, 0);
 SemaphoreHandle_t btn1Sem = NULL;
@@ -61,14 +68,22 @@ void setup() {
     // 2--> Task Priority(Ex: 0  → idle priority, 1  → low, 2  → medium, 3+ → high)
     // NULL--> Task Handle (Optional) - Suspend / Resume task, Delete Task, Change priority later, Send notifications
     
-    xTaskCreate(ButtonScanTask, "Scanning Button Press", 2000, NULL, 5, NULL);
-    xTaskCreate(ButtPressActionTask_OnQueue, "Action on Button Press", 4000, NULL, 2, NULL);
-    xTaskCreate(ButtPressActionTask_OnSemaphore1, "Action on Button Press", 4000, NULL, 2, NULL);
-    xTaskCreate(ButtPressActionTask_OnSemaphore2, "Action on Button Press", 4000, NULL, 2, NULL);
-    xTaskCreate(ActionTask_OnEventGroup, "Action on Event Group Bits", 2000, NULL, 2, NULL);
+    xTaskCreate(ButtonScanTask, "Scanning Button Press", 2000, NULL, 5, &ButtonScanTask_Handle);
+    xTaskCreate(ButtPressActionTask_OnQueue, "Action on Button Press", 4000, NULL, 2, &ButtPressActionTask_OnQueue_Handle);
+    xTaskCreate(ButtPressActionTask_OnSemaphore1, "Action on Button Press", 4000, NULL, 2, &ButtPressActionTask_OnSemaphore1_Handle);
+    xTaskCreate(ButtPressActionTask_OnSemaphore2, "Action on Button Press", 4000, NULL, 2, &ButtPressActionTask_OnSemaphore2_Handle);
+    xTaskCreate(ActionTask_OnEventGroup, "Action on Event Group Bits", 2000, NULL, 2, &ActionTask_OnEventGroup_Handle);
 
-    xTaskCreate(consumerTask, "Task Notification Consumer", 2048, NULL, 2, &consumerTaskHandle);
-    xTaskCreate(producerTask, "Task Notification Producer", 2048, NULL, 1, NULL);
+    xTaskCreate(consumerTask, "Task Notification Consumer", 2048, NULL, 2, &consumerTask_Handle);
+    xTaskCreate(producerTask, "Task Notification Producer", 2048, NULL, 1, &producerTask_Handle);
+
+    vTaskSuspend(ButtonScanTask_Handle);
+    vTaskSuspend(ButtPressActionTask_OnQueue_Handle);
+    vTaskSuspend(ButtPressActionTask_OnSemaphore1_Handle);
+    vTaskSuspend(ButtPressActionTask_OnSemaphore2_Handle);
+    vTaskSuspend(ActionTask_OnEventGroup_Handle);
+    vTaskSuspend(consumerTask_Handle);
+    vTaskSuspend(producerTask_Handle);
 }
 
 void loop() {
@@ -171,15 +186,15 @@ void producerTask(void *pvParameters)
         Serial.println("Producer: notifying consumer");
         
         // Notify the consumer task, only signal but NO data - behaves like a binary semaphore
-        xTaskNotifyGive(consumerTaskHandle);
+        xTaskNotifyGive(consumerTask_Handle);
         /* Notify the consumer task, also send data '1234' (32bit value)
         eSetValueWithOverwrite -> overwrites the existing notification data value of target consumer task */
-        xTaskNotify(consumerTaskHandle, 1234, eSetValueWithOverwrite);
+        xTaskNotify(consumerTask_Handle, 1234, eSetValueWithOverwrite);
         /* Notify the consumer task & pass flags / multiple events using bits
         eSetBits -> will do bitwise OR action on the existing notification data value of target consumer task*/
-        xTaskNotify(consumerTaskHandle, BUT1_EVENT, eSetBits);
+        xTaskNotify(consumerTask_Handle, BUT1_EVENT, eSetBits);
         // Pass pointer to object like structre or array etc. Ex: SensorData data;
-        xTaskNotify(consumerTaskHandle, (uint32_t)&data, eSetValueWithOverwrite);
+        xTaskNotify(consumerTask_Handle, (uint32_t)&data, eSetValueWithOverwrite);
         /*
         Not to use task notifications for passing data when:
         1. Multiple producers on single consumer, 2. FIFO ordering required, 3. Notifications faster than consumer

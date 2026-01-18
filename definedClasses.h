@@ -8,6 +8,7 @@ public:
     bool lastState;
     bool currentState;
     bool stableState;
+    bool firstScanDone;
 
     unsigned long lastChangeMillis;
     unsigned long currentScanMillis;
