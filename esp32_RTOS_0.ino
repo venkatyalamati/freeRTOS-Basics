@@ -18,8 +18,8 @@ TaskHandle_t ButtPressActionTask_OnQueue_Handle = NULL;
 TaskHandle_t ButtPressActionTask_OnSemaphore1_Handle = NULL;
 TaskHandle_t ButtPressActionTask_OnSemaphore2_Handle = NULL;
 TaskHandle_t ActionTask_OnEventGroup_Handle = NULL;
-TaskHandle_t consumerTask_Handle = NULL;
-TaskHandle_t producerTask_Handle = NULL;
+TaskHandle_t consumerTask1_Handle = NULL;
+TaskHandle_t consumerTask2_Handle = NULL;
 
 //SemaphoreHandle_t countingSem = xSemaphoreCreateCounting(100, 0);
 SemaphoreHandle_t btn1Sem = NULL;
@@ -46,7 +46,7 @@ Multiple tasks modify the same variable
 
 /* Semaphores - Queues - Mutex - Event groups - Task notifications */
 
-// always use this method for defining a structure in C/C++
+// Always use the below method for defining a structure in C/C++
 typedef struct {
     int temp;
     int pressure;
@@ -68,38 +68,44 @@ void setup() {
     // 2--> Task Priority(Ex: 0  → idle priority, 1  → low, 2  → medium, 3+ → high)
     // NULL--> Task Handle (Optional) - Suspend / Resume task, Delete Task, Change priority later, Send notifications
     
-    xTaskCreate(ButtonScanTask, "Scanning Button Press", 2000, NULL, 5, &ButtonScanTask_Handle);
-    xTaskCreate(ButtPressActionTask_OnQueue, "Action on Button Press", 4000, NULL, 2, &ButtPressActionTask_OnQueue_Handle);
-    xTaskCreate(ButtPressActionTask_OnSemaphore1, "Action on Button Press", 4000, NULL, 2, &ButtPressActionTask_OnSemaphore1_Handle);
-    xTaskCreate(ButtPressActionTask_OnSemaphore2, "Action on Button Press", 4000, NULL, 2, &ButtPressActionTask_OnSemaphore2_Handle);
-    xTaskCreate(ActionTask_OnEventGroup, "Action on Event Group Bits", 2000, NULL, 2, &ActionTask_OnEventGroup_Handle);
+    xTaskCreate(ButtonScanTask, "Scanning Button Press", 2048, NULL, 5, &ButtonScanTask_Handle);
+    xTaskCreate(ButtPressActionTask_OnQueue, "Action on Button Press", 2048, NULL, 2, &ButtPressActionTask_OnQueue_Handle);
+    xTaskCreate(ButtPressActionTask_OnSemaphore1, "Action on Button Press", 2048, NULL, 2, &ButtPressActionTask_OnSemaphore1_Handle);
+    xTaskCreate(ButtPressActionTask_OnSemaphore2, "Action on Button Press", 2048, NULL, 2, &ButtPressActionTask_OnSemaphore2_Handle);
+    xTaskCreate(ActionTask_OnEventGroup, "Action on Event Group Bits", 2048, NULL, 2, &ActionTask_OnEventGroup_Handle);
 
-    xTaskCreate(consumerTask, "Task Notification Consumer", 2048, NULL, 2, &consumerTask_Handle);
-    xTaskCreate(producerTask, "Task Notification Producer", 2048, NULL, 1, &producerTask_Handle);
+    xTaskCreate(consumerTask1, "Task Notification Consumer", 2048, NULL, 1, &consumerTask1_Handle);
+    xTaskCreate(consumerTask2, "Task Notification Consumer", 2048, NULL, 1, &consumerTask2_Handle);
 
-    vTaskSuspend(ButtonScanTask_Handle);
-    vTaskSuspend(ButtPressActionTask_OnQueue_Handle);
-    vTaskSuspend(ButtPressActionTask_OnSemaphore1_Handle);
-    vTaskSuspend(ButtPressActionTask_OnSemaphore2_Handle);
-    vTaskSuspend(ActionTask_OnEventGroup_Handle);
-    vTaskSuspend(consumerTask_Handle);
-    vTaskSuspend(producerTask_Handle);
+    // vTaskSuspend(ButtonScanTask_Handle);
+    // vTaskSuspend(ButtPressActionTask_OnQueue_Handle);
+    // vTaskSuspend(ButtPressActionTask_OnSemaphore1_Handle);
+    // vTaskSuspend(ButtPressActionTask_OnSemaphore2_Handle);
+    // vTaskSuspend(ActionTask_OnEventGroup_Handle);
+ 
 }
 
 void loop() {
 }
 
 void ButtonScanTask(void *p) { // Means --> Run this function in its own thread
+uint32_t currentMillis;
     while (1) {
         if(btn1.scanButton()){
             xQueueSend(buttonQueue, &btn1.pin, 0);  // Send only pin
             xSemaphoreGive(btn1Sem);
             xEventGroupSetBits(myEventGrp, BUT1_EVENT);
+            // Notify the consumer task, only signal but NO data - behaves like a binary semaphore
+            xTaskNotifyGive(consumerTask1_Handle);
         }
         if(btn2.scanButton()){
             xQueueSend(buttonQueue, &btn2.pin, 0);  // Send only pin
             xSemaphoreGive(btn2Sem);
             xEventGroupSetBits(myEventGrp, BUT2_EVENT);
+            /* Notify the consumer task, also send data '1234' (32bit value)
+            eSetValueWithOverwrite -> overwrites the existing notification data value of target consumer task */
+            currentMillis = millis();
+            xTaskNotify(consumerTask2_Handle, currentMillis, eSetValueWithOverwrite);
         }
         vTaskDelay(pdMS_TO_TICKS(20));
     }
@@ -157,18 +163,30 @@ void ButtPressActionTask_OnSemaphore2(void *p) {
     }
 }
 
+void ActionTask_ClearEventGroup(void *p) {
+    while (1) {
+        // xEventGroupWaitBits(eventGroup, bitsToWaitFor, clearOnExit, waitForAllBits, timeout);
+        // clearOnExit -> pdTRUE ; Clear bits on exit
+        // waitForAllBits -> pdTRUE ; wait for ALL bits i.e logical AND
+        // waitForAllBits -> pdFALSE ; wait for ANY bit i.e logical OR
+        xEventGroupWaitBits(myEventGrp, BUT1_EVENT | BUT2_EVENT, pdFALSE, pdFALSE, portMAX_DELAY);
+        vTaskDelay(pdMS_TO_TICKS(2000));
+        xEventGroupClearBits(myEventGrp, 0xFFFFFFFF);
+    }
+}
+
 void ActionTask_OnEventGroup(void *p) {
     while (1) {
-        //xEventGroupWaitBits(eventGroup, bitsToWaitFor, clearOnExit, waitForAllBits, timeout);
-        xEventGroupWaitBits(myEventGrp,
-                    BUT1_EVENT | BUT2_EVENT,
-                    pdTRUE,     // clear bits on exit
-                    pdTRUE,     // pdTRUE -> wait for ALL bits -> logical AND ; pdFALSE -> wait for ANY bit -> logical OR
-                    portMAX_DELAY);
+        // xEventGroupWaitBits(eventGroup, bitsToWaitFor, clearOnExit, waitForAllBits, timeout);
+        // clearOnExit -> pdTRUE ; Clear bits on exit
+        // waitForAllBits -> pdTRUE ; wait for ALL bits i.e logical AND
+        // waitForAllBits -> pdFALSE ; wait for ANY bit i.e logical OR
+        xEventGroupWaitBits(myEventGrp, BUT1_EVENT | BUT2_EVENT, pdTRUE, pdTRUE, portMAX_DELAY);
+        
         // Take mutex
         if (xSemaphoreTake(serialMutex, portMAX_DELAY) == pdTRUE)
         {
-            Serial.println("Action triggered on event group!");
+            Serial.println("Action triggered on event group with all of the button events occurs!");
             // Release mutex
             xSemaphoreGive(serialMutex);
         }
@@ -176,66 +194,29 @@ void ActionTask_OnEventGroup(void *p) {
     }
 }
 
-void producerTask(void *pvParameters)
+void consumerTask1(void *pvParameters)
 {
-    SensorData data; data.pressure = 1; data.temp = 25;
-    while (1)
-    {
-        vTaskDelay(pdMS_TO_TICKS(2000));
-
-        Serial.println("Producer: notifying consumer");
-        
-        // Notify the consumer task, only signal but NO data - behaves like a binary semaphore
-        xTaskNotifyGive(consumerTask_Handle);
-        /* Notify the consumer task, also send data '1234' (32bit value)
-        eSetValueWithOverwrite -> overwrites the existing notification data value of target consumer task */
-        xTaskNotify(consumerTask_Handle, 1234, eSetValueWithOverwrite);
-        /* Notify the consumer task & pass flags / multiple events using bits
-        eSetBits -> will do bitwise OR action on the existing notification data value of target consumer task*/
-        xTaskNotify(consumerTask_Handle, BUT1_EVENT, eSetBits);
-        // Pass pointer to object like structre or array etc. Ex: SensorData data;
-        xTaskNotify(consumerTask_Handle, (uint32_t)&data, eSetValueWithOverwrite);
-        /*
-        Not to use task notifications for passing data when:
-        1. Multiple producers on single consumer, 2. FIFO ordering required, 3. Notifications faster than consumer
-        */
-
-    }
-}
-
-void consumerTask(void *pvParameters)
-{
-    SensorData *pointerToData;
-    uint32_t receivedValue;
     while (1)
     {
         // Wait indefinitely for a notification
         // pdTRUE - when the task unblocks, Return value = N, Notification value = 0
         // pdFALSE - when the task unblocks, Return value = N, Notification value = N-1
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY); // receives only task notification, behaves like a binary semaphore
-        // First Arg: '0' -> Do Not clear the task’s notification value BEFORE waiting
+        
+        Serial.println("Notification consumed by consumerTask1!");
+
+    }
+}
+void consumerTask2(void *pvParameters)
+{
+    uint32_t receivedValue;
+    while (1)
+    {
+        /// First Arg: '0' -> Do Not clear the task’s notification value BEFORE waiting
         // Second Arg: '0xFFFFFFFF' -> Clear all the bits from the notification value AFTER the task unblocks
         xTaskNotifyWait(0, 0xFFFFFFFF, &receivedValue, portMAX_DELAY); // receives task notification + data (Only one 32-bit value)
         
-        // incase the received value is treated as simple 32bit value
-        Serial.print("Received value: "); Serial.println(receivedValue);
+        Serial.print("Notification consumed by consumerTask2!"); Serial.print("Received: "); Serial.println(receivedValue);
 
-        // incase the received value is treated as bit field of 32bits
-        if (receivedValue & BUT1_EVENT) {
-            Serial.println("Button1 Press Event from Task Notification with data passed!");
-        }
-        if (receivedValue & BUT2_EVENT) {
-            Serial.println("Button2 Press Event from Task Notification with data passed!");
-        }
-        // incase the received value is treated as pointer to a strcture data object
-        pointerToData = (SensorData *)receivedValue;
-        Serial.print(pointerToData->temp); Serial.print(", "); Serial.println(pointerToData->pressure);
-
-        /*
-        Not to use task notifications for passing data when:
-        1. Multiple producers on single consumer, 2. FIFO ordering required, 3. Notifications faster than consumer
-        */
     }
 }
-
-
