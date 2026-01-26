@@ -1,4 +1,5 @@
 #ifdef UNDEFINED_MACRO
+
 void producerTask(void *pvParameters) // Task Notification Producer
 {
     SensorData data; data.pressure = 1; data.temp = 25;
@@ -11,7 +12,13 @@ void producerTask(void *pvParameters) // Task Notification Producer
         // Notify the consumer task, only signal but NO data - behaves like a binary semaphore
         xTaskNotifyGive(consumerTask_Handle);
         /* Notify the consumer task, also send data '1234' (32bit value)
-        eSetValueWithOverwrite -> overwrites the existing notification data value of target consumer task */
+        eSetValueWithOverwrite -> overwrites the existing notification data value of target consumer task
+        Note:- When multiple producer tasks are hitting notifications on a single consumer task suddenly then, in that small time frame,
+        eSetValueWithOverwrite - means, finally the last hit producer value will be written to consumer's internal notification value.
+        eSetValueWithoutOverwrite - means, finally the first hit producer value will be written to consumer's internal notification value.
+        Hence to retain data sent from sudden multiple triggers, always use queues. Do not use task notifications for such triggers.
+        */
+
         xTaskNotify(consumerTask_Handle, 1234, eSetValueWithOverwrite);
         /* Notify the consumer task & pass flags / multiple events using bits
         eSetBits -> will do bitwise OR action on the existing notification data value of target consumer task*/
@@ -32,11 +39,21 @@ void consumerTask(void *pvParameters) // Task Notification Consumer
     while (1)
     {
         // Wait indefinitely for a notification
-        // pdTRUE - when the task unblocks, Return value = N, Notification value = 0
-        // pdFALSE - when the task unblocks, Return value = N, Notification value = N-1
+        // pdTRUE - when the task unblocks, Return value = N, Internal Notification value = 0
+        // pdFALSE - when the task unblocks, Return value = N, Internal Notification value = N-1
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY); // receives only task notification, behaves like a binary semaphore
-        // First Arg: '0' -> Do Not clear the task’s notification value BEFORE waiting
-        // Second Arg: '0xFFFFFFFF' -> Clear all the bits from the notification value AFTER the task unblocks
+
+        /*
+        Each task has a 32-bit notification value internally.
+        This value can be: Used as event flags (bits), Used as a numeric value, Used as a binary semaphore, Used as a counter
+        // First Arg - ulBitsToClearOnEntry: '0' -> Do Not clear the task’s internal notification value BEFORE waiting
+        // Second Arg - ulBitsToClearOnExit: '0xFFFFFFFF' -> Clear all the bits from the internal notification value AFTER the task unblocks
+        // Third Arg - *pulNotificationValue
+        Sequence of events:
+        Notification arrives -> Notification value (internal) takes the data from Producer Task ->
+        Consumer Task unblocks -> "receivedValue" receives current internal notification value ->
+        internal notification value will be cleared if ulBitsToClearOnExit = 0xFFFFFFFF
+        */
         xTaskNotifyWait(0, 0xFFFFFFFF, &receivedValue, portMAX_DELAY); // receives task notification + data (Only one 32-bit value)
         
         // incase the received value is treated as simple 32bit value
